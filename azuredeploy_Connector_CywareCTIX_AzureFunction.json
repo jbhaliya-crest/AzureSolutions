@@ -123,7 +123,9 @@
     },
     "variables": {
         "FunctionName": "[concat(toLower(trim(parameters('FunctionName'))), uniqueString(resourceGroup().id))]",
-        "StorageSuffix": "[environment().suffixes.storage]"
+        "StorageSuffix": "[environment().suffixes.storage]",
+        "DeploymentContainer": "[concat('app-package-', variables('FunctionName'))]",
+        "PackageUri": "https://raw.githubusercontent.com/jbhaliya-crest/AzureSolutions/main/CywareCTIX.zip"
     },
     "resources": [
         {
@@ -160,6 +162,17 @@
             }
         },
         {
+            "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+            "apiVersion": "2023-01-01",
+            "name": "[concat(variables('FunctionName'), '/default/', variables('DeploymentContainer'))]",
+            "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts', variables('FunctionName'))]"
+            ],
+            "properties": {
+                "publicAccess": "None"
+            }
+        },
+        {
             "type": "Microsoft.Insights/components",
             "apiVersion": "2020-02-02",
             "name": "[variables('FunctionName')]",
@@ -173,28 +186,25 @@
         },
         {
             "type": "Microsoft.Web/serverfarms",
-            "apiVersion": "2023-01-01",
+            "apiVersion": "2023-12-01",
             "name": "[variables('FunctionName')]",
             "location": "[parameters('Location')]",
             "sku": {
-                "name": "Y1",
-                "tier": "Dynamic"
+                "name": "FC1",
+                "tier": "FlexConsumption"
             },
             "kind": "functionapp",
             "properties": {
-                "name": "[variables('FunctionName')]",
-                "workerSize": "0",
-                "workerSizeId": "0",
-                "numberOfWorkers": "1",
                 "reserved": true
             }
         },
         {
             "type": "Microsoft.Web/sites",
-            "apiVersion": "2023-01-01",
+            "apiVersion": "2023-12-01",
             "name": "[variables('FunctionName')]",
             "location": "[parameters('Location')]",
             "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', variables('FunctionName'), 'default', variables('DeploymentContainer'))]",
                 "[resourceId('Microsoft.Storage/storageAccounts', variables('FunctionName'))]",
                 "[resourceId('Microsoft.Web/serverfarms', variables('FunctionName'))]",
                 "[resourceId('Microsoft.Insights/components', variables('FunctionName'))]"
@@ -209,19 +219,30 @@
                 "httpsOnly": true,
                 "clientAffinityEnabled": true,
                 "reserved": true,
+                "functionAppConfig": {
+                    "deployment": {
+                        "storage": {
+                            "type": "blobContainer",
+                            "value": "[concat(reference(resourceId('Microsoft.Storage/storageAccounts', variables('FunctionName')), '2023-01-01').primaryEndpoints.blob, variables('DeploymentContainer'))]",
+                            "authentication": {
+                                "type": "StorageAccountConnectionString",
+                                "storageAccountConnectionStringName": "DEPLOYMENT_STORAGE_CONNECTION_STRING"
+                            }
+                        }
+                    },
+                    "scaleAndConcurrency": {
+                        "maximumInstanceCount": 40,
+                        "instanceMemoryMB": 2048
+                    },
+                    "runtime": {
+                        "name": "python",
+                        "version": "3.12"
+                    }
+                },
                 "siteConfig": {
-                    "linuxFxVersion": "python|3.12",
                     "minTlsVersion": "1.2",
                     "ftpsState": "Disabled",
                     "appSettings": [
-                        {
-                            "name": "FUNCTIONS_EXTENSION_VERSION",
-                            "value": "~4"
-                        },
-                        {
-                            "name": "FUNCTIONS_WORKER_RUNTIME",
-                            "value": "python"
-                        },
                         {
                             "name": "APPINSIGHTS_INSTRUMENTATIONKEY",
                             "value": "[reference(resourceId('Microsoft.Insights/components', variables('FunctionName')), '2020-02-02').InstrumentationKey]"
@@ -235,16 +256,8 @@
                             "value": "[concat('DefaultEndpointsProtocol=https;AccountName=', toLower(variables('FunctionName')), ';AccountKey=', listKeys(resourceId('Microsoft.Storage/storageAccounts', variables('FunctionName')), '2023-01-01').keys[0].value, ';EndpointSuffix=', toLower(variables('StorageSuffix')))]"
                         },
                         {
-                            "name": "WEBSITE_CONTENTAZUREFILECONNECTIONSTRING",
+                            "name": "DEPLOYMENT_STORAGE_CONNECTION_STRING",
                             "value": "[concat('DefaultEndpointsProtocol=https;AccountName=', toLower(variables('FunctionName')), ';AccountKey=', listKeys(resourceId('Microsoft.Storage/storageAccounts', variables('FunctionName')), '2023-01-01').keys[0].value, ';EndpointSuffix=', toLower(variables('StorageSuffix')))]"
-                        },
-                        {
-                            "name": "WEBSITE_CONTENTSHARE",
-                            "value": "[toLower(variables('FunctionName'))]"
-                        },
-                        {
-                            "name": "WEBSITE_RUN_FROM_PACKAGE",
-                            "value": "https://raw.githubusercontent.com/jbhaliya-crest/AzureSolutions/main/CywareCTIX.zip"
                         },
                         {
                             "name": "CTIX_BASE_URL",
@@ -300,6 +313,18 @@
                         }
                     ]
                 }
+            }
+        },
+        {
+            "type": "Microsoft.Web/sites/extensions",
+            "apiVersion": "2023-12-01",
+            "name": "[concat(variables('FunctionName'), '/onedeploy')]",
+            "dependsOn": [
+                "[resourceId('Microsoft.Web/sites', variables('FunctionName'))]"
+            ],
+            "properties": {
+                "packageUri": "[variables('PackageUri')]",
+                "remoteBuild": false
             }
         }
     ]
